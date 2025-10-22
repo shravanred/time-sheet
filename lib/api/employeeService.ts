@@ -78,42 +78,60 @@ export const employeeService = {
     }));
   },
 
-  // Register a new timesheet
-  registerTimeSheet: async (timeSheet: TimeSheetModel) => {
-    const payload = {
-      workDate: timeSheet.workDate,
-      // include both names in case backend expects 'workedHours' instead of 'hoursWorked'
-      hoursWorked: Number(timeSheet.hoursWorked),
-      workedHours: Number(timeSheet.hoursWorked),
-      taskName: timeSheet.taskName ?? '',
-      taskDescription: timeSheet.taskDescription ?? '',
-      status: timeSheet.status ?? '',
-      timesheetId: timeSheet.timesheetId ?? undefined,
-    };
-    console.debug('[employeeService] registerTimeSheet payload:', payload);
+  // Register a new timesheet (accept single or multiple entries)
+  registerTimeSheet: async (timeSheetOrList: TimeSheetModel | TimeSheetModel[]) => {
+    const list = Array.isArray(timeSheetOrList) ? timeSheetOrList : [timeSheetOrList];
+
+    // Normalize each entry to backend expected shape
+    const payload = list.map((ts) => ({
+      workDate: ts.workDate,
+      hoursWorked: Number(ts.hoursWorked),
+      taskName: ts.taskName ?? '',
+      taskDescription: ts.taskDescription ?? '',
+      // include timesheetId only if present (create may ignore it)
+      ...(ts.timesheetId ? { timesheetId: ts.timesheetId } : {}),
+    }));
+
+    console.debug('[employeeService] registerTimeSheet payload (array):', payload);
     const res = await api.post('/employee/timesheet/register', payload);
-    return res.data;
+
+    // Normalize response: backend may return WebResponseDTO with `response` array or direct array
+    const raw = res?.data;
+    let arr: any[] = [];
+    if (raw) {
+      if (Array.isArray(raw)) arr = raw;
+      else if (Array.isArray(raw.response)) arr = raw.response;
+      else if (Array.isArray(raw.data)) arr = raw.data;
+      else arr = [];
+    }
+
+    // Map to a consistent shape
+    const mapped = arr.map((it) => ({
+      timesheetId: it.timesheetId ?? it.id ?? '',
+      workDate: it.workDate ?? it.workedDate ?? '',
+      hoursWorked: Number(it.hoursWorked ?? it.workedHours ?? 0),
+      taskName: it.taskName ?? it.task ?? '',
+      taskDescription: it.taskDescription ?? it.description ?? '',
+    }));
+
+    return mapped;
   },
 
-  // Update an existing timesheet (backend expects timesheetId in body or uses token to identify)
+  // Update an existing timesheet (backend expects timesheetId as @RequestParam and model fields as form data)
   updateTimeSheet: async (timeSheet: TimeSheetModel) => {
-    const payload = {
-      // include timesheetId in body (some backends expect it here)
-      timesheetId: timeSheet.timesheetId ?? undefined,
-      workDate: timeSheet.workDate,
-      // send both field names just in case backend expects 'workedHours' or 'hoursWorked'
-      hoursWorked: Number(timeSheet.hoursWorked),
-      workedHours: Number(timeSheet.hoursWorked),
-      taskName: timeSheet.taskName ?? '',
-      taskDescription: timeSheet.taskDescription ?? '',
-      status: timeSheet.status ?? '',
-    };
-    console.debug('[employeeService] updateTimeSheet payload:', payload, 'timesheetIdParam:', timeSheet.timesheetId);
+    const form = new URLSearchParams();
+    form.append('workDate', timeSheet.workDate);
+    form.append('hoursWorked', String(Number(timeSheet.hoursWorked)));
+    form.append('taskName', timeSheet.taskName ?? '');
+    form.append('taskDescription', timeSheet.taskDescription ?? '');
 
-    // Send timesheetId both as query param (required by some endpoints) and in body for clarity
-    const res = await api.put('/employee/timesheet/update', payload, {
+    console.debug('[employeeService] updateTimeSheet form:', Object.fromEntries(form.entries()), 'timesheetIdParam:', timeSheet.timesheetId);
+
+    const res = await api.put('/employee/timesheet/update', form.toString(), {
       params: { timesheetId: timeSheet.timesheetId },
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     });
+
     return res.data;
   },
 };

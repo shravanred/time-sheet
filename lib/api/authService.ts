@@ -17,7 +17,7 @@ export const authService = {
       {}
     );
 
-    console.log("🧩 Full login API response:", response.data.response.data);
+    console.log(" Full login API response:", response.data.response.data);
 
     if (response.data.flag && response.data.response?.data) {
       const innerData = response.data.response.data as LoginResponseInner;
@@ -35,7 +35,7 @@ export const authService = {
         userName: isAdmin
           ? (innerData.userName as string)
           : `${innerData.firstName ?? ""} ${innerData.lastName ?? ""}`.trim(),
-        companyEmail: ((innerData as Record<string, unknown>)['companyEmail'] ?? innerData.email ?? "") as string,
+         email: innerData.email || undefined,
         role: innerData.loginResponseDTO?.role as "ADMIN" | "EMPLOYEE" | "CLIENT",
         createdAt: isAdmin ? (innerData.createdAt as string) : (innerData.dateOfJoining as string),
         updatedAt: isAdmin
@@ -48,7 +48,7 @@ export const authService = {
       const accessToken = innerData.loginResponseDTO?.accessToken ?? "";
       const refreshToken = innerData.loginResponseDTO?.refreshToken ?? "";
 
-      console.log("✅ Extracted user and tokens:", {
+      console.log("Extracted user and tokens:", {
         role: user.role,
         name: user.userName,
         accessToken: accessToken ? "present" : "missing",
@@ -73,19 +73,16 @@ export const authService = {
       { refreshToken }
     );
     if (response.data.flag) {
-      // Use the typed shape from RefreshInnerResponse to avoid `any`
-      const inner = response.data.response?.data as RefreshInnerResponse['data'] | undefined;
-
+      const inner = response.data.response?.data as RefreshInnerResponse['data'];
+      
       if (!inner || !inner.user) {
         throw new Error('Refresh response missing user');
       }
-      const { user, accessToken, refreshToken: newRefreshToken } = inner;
 
-      // const { user, accessToken: accessTokenRaw, refreshToken: newRefreshToken } = inner;
+      const { user, accessToken: accessTokenRaw, refreshToken: newRefreshToken } = inner;
 
       // Ensure returned tokens are strings (provide sensible defaults)
-      // const accessTokenStr: string = accessTokenRaw ?? "";
-      const accessTokenStr: string = accessToken ?? "";
+      const accessTokenStr: string = accessTokenRaw ?? "";
       const refreshTokenStr: string = newRefreshToken ?? "";
 
       return { user: user as User, accessToken: accessTokenStr, refreshToken: refreshTokenStr };

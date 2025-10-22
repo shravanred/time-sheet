@@ -397,8 +397,6 @@ export interface TimeSheetModel {
   hoursWorked: number;
   taskName: string;
   taskDescription: string;
-  status: string; // backend uses free-form string values (e.g. Draft, Submitted, Pending)
-  employeeId?: string;  // optional
 }
 
 // Used when fetching timesheet details (single record returned by some endpoints)
@@ -439,7 +437,7 @@ export interface TimeSheetResponse {
   hoursWorked: number;
   taskName: string;
   taskDescription: string;
-  status: string;
+  status?: string; // optional — backend may not return status anymore
 }
 
 // Used specifically when backend returns a list of timesheets
