@@ -449,3 +449,31 @@ export interface WebResponseDTOListTimesheet {
   totalRecords: number;                 // For pagination
   otherInfo: Record<string, unknown>;       // Any additional metadata
 }
+
+// --------------------------------------------------
+// Holiday calendar types
+// --------------------------------------------------
+export type HolidayType = 'PUBLIC' | 'REGIONAL' | 'COMPANY_SPECIFIC' | 'OTHER';
+export type RecurrenceRule = 'ANNUAL' | 'NONE' | 'ONCE';
+
+export interface HolidayCalendarDto {
+  holidayCalendarId: string;
+  holidayName: string;
+  calendarDescription?: string;
+  holidayDate: string; // ISO date string
+  locationRegion?: string;
+  holidayType?: HolidayType;
+  recurrenceRule?: RecurrenceRule;
+  calendarCountryCode?: string | null;
+  createdByAdminId?: string;
+  holidayActive?: boolean;
+}
+
+export interface WebResponseDTOListHoliday {
+  flag: boolean;
+  message: string;
+  status: number;
+  response: HolidayCalendarDto[];
+  totalRecords?: number;
+  otherInfo?: Record<string, unknown>;
+}

@@ -1,9 +1,9 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { employeeService } from '@/lib/api/employeeService';
-import { TimeSheetModel, TimeSheetResponse } from '@/lib/api/types';
+import { TimeSheetModel, HolidayCalendarDto } from '@/lib/api/types';
 import dayjs from 'dayjs';
 
 const months = Array.from({ length: 12 }).map((_, i) => dayjs().month(i).format('MMMM'));
@@ -16,9 +16,12 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
   // Week start on Monday
   const [weekStart, setWeekStart] = useState(() => dayjs().startOf('week').add(1, 'day'));
 
+  // dateTasks maps a date string to an array of TimeSheetModel entries for that date
   const [dateTasks, setDateTasks] = useState<Record<string, TimeSheetModel[]>>({});
   const [loading, setLoading] = useState(false);
-  const saveTimersRef = useRef<Record<string, ReturnType<typeof setTimeout> | null>>({});
+  const [holidayMap, setHolidayMap] = useState<Record<string, HolidayCalendarDto>>({});
+  const [isLocked, setIsLocked] = useState(false);
+  // removed auto-save timers; saving will be explicit via Save button
 
   const [selectedMonth, setSelectedMonth] = useState<number>(today.month());
   const [selectedYear, setSelectedYear] = useState<number>(today.year());
@@ -61,11 +64,28 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
     }
   }, [userId, weekStart]);
 
+  const fetchHolidays = useCallback(async () => {
+    try {
+      const list = await employeeService.viewHolidayCalendar();
+      const map: Record<string, HolidayCalendarDto> = {};
+      list.forEach(h => {
+        if (h.holidayActive) {
+          const key = dayjs(h.holidayDate).format('YYYY-MM-DD');
+          map[key] = h;
+        }
+      });
+      setHolidayMap(map);
+    } catch (err) {
+      console.error('failed to fetch holidays', err);
+    }
+  }, []);
+
   useEffect(() => {
     if (authState.isLoading) return;
     if (!userId) return;
     fetchData();
-  }, [authState.isLoading, userId, fetchData]);
+    fetchHolidays();
+  }, [authState.isLoading, userId, fetchData, fetchHolidays]);
 
   const prevWeek = () => setWeekStart(prev => prev.subtract(1, 'week'));
   const nextWeek = () => setWeekStart(prev => {
@@ -79,48 +99,65 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
   }, [weekStart]);
 
   const addTask = (date: string) => {
+    if (isLocked) return;
+    if (holidayMap[date]) {
+      alert(`Cannot add tasks on holiday: ${holidayMap[date].holidayName}`);
+      return;
+    }
     setDateTasks(prev => {
       const arr = prev[date] ? [...prev[date]] : [];
       arr.push({ workDate: date, hoursWorked: 0, taskName: '', taskDescription: '' });
       return { ...prev, [date]: arr };
     });
-    scheduleSave(date);
+  };
+
+  // Delete a task for a date. If index is provided, remove that specific entry; otherwise remove last entry.
+  const deleteTask = (date: string, index?: number) => {
+    if (isLocked) return;
+    setDateTasks(prev => {
+      const arr = prev[date] ? [...prev[date]] : [];
+      if (arr.length === 0) return prev;
+      if (typeof index === 'number') {
+        arr.splice(index, 1);
+      } else {
+        arr.pop();
+      }
+      // Keep at least one empty row to preserve UI structure
+      if (arr.length === 0) arr.push({ workDate: date, hoursWorked: 0, taskName: '', taskDescription: '' });
+      return { ...prev, [date]: arr };
+    });
   };
 
   const handleChange = (date: string, index: number, field: keyof TimeSheetModel, value: string | number) => {
     setDateTasks(prev => {
       const arr = prev[date] ? [...prev[date]] : [];
-      const item = { ...(arr[index] || { workDate: date, hoursWorked: 0, taskName: '', taskDescription: '' }) } as TimeSheetModel & { _dirty?: boolean };
+      type ExtendedTimeSheet = TimeSheetModel & { _dirty?: boolean };
+      const base = (arr[index] || { workDate: date, hoursWorked: 0, taskName: '', taskDescription: '' }) as ExtendedTimeSheet;
+      const item: ExtendedTimeSheet = { ...base };
+      // handle fields explicitly to avoid unsafe casts
       if (field === 'hoursWorked') {
         item.hoursWorked = Number(value);
-      } else {
-        (item as any)[field] = String(value);
+      } else if (field === 'taskName') {
+        item.taskName = String(value);
+      } else if (field === 'taskDescription') {
+        item.taskDescription = String(value);
       }
       item._dirty = true; // mark as changed
       arr[index] = item;
       return { ...prev, [date]: arr };
     });
-    scheduleSave(date);
   };
 
-  const scheduleSave = (date: string) => {
-    if (saveTimersRef.current[date]) {
-      clearTimeout(saveTimersRef.current[date] as any);
-    }
-    saveTimersRef.current[date] = setTimeout(() => {
-      saveDateEntries(date);
-      saveTimersRef.current[date] = null;
-    }, 1000);
-  };
-
+  // Explicit save helper - save entries for a single date (used by Save button and submit flow)
   const saveDateEntries = async (date: string) => {
-    const entries = dateTasks[date] || [];
+    type ExtendedTimeSheet = TimeSheetModel & { _dirty?: boolean };
+    const entries: ExtendedTimeSheet[] = (dateTasks[date] || []) as ExtendedTimeSheet[];
     if (entries.length === 0) return;
 
     // New rows (no timesheetId) with content
     const newEntries = entries.filter(e => !e.timesheetId && (e.taskName || e.taskDescription));
     // Existing rows that were modified
-    const existingDirty = entries.filter(e => !!e.timesheetId && (e as any)._dirty);
+    const existingDirty = entries.filter((e): e is ExtendedTimeSheet => !!e.timesheetId && !!e._dirty);
 
     try {
       // Register new entries in batch, then map returned ids back into state without refetching
@@ -128,27 +165,8 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
         const toSend = newEntries.map(e => ({ workDate: e.workDate, hoursWorked: Number(e.hoursWorked), taskName: e.taskName, taskDescription: e.taskDescription }));
         console.debug('auto-register payload', toSend);
         const res = await employeeService.registerTimeSheet(toSend);
-
-        // If backend returned created objects, merge timesheetIds into local state
-        const created = (res && (res.response || res)) as any;
-        if (Array.isArray(created) && created.length > 0) {
-          setDateTasks(prev => {
-            const arr = prev[date] ? [...prev[date]] : [];
-            let createdIndex = 0;
-            const updated = arr.map(item => {
-              if (!item.timesheetId && (item.taskName || item.taskDescription)) {
-                const createdItem = created[createdIndex++] || null;
-                if (createdItem && createdItem.timesheetId) {
-                  return { ...item, timesheetId: createdItem.timesheetId, _dirty: false } as TimeSheetModel & { _dirty?: boolean };
-                }
-                return { ...item, _dirty: false } as TimeSheetModel & { _dirty?: boolean };
-              }
-              return item;
-            });
-            return { ...prev, [date]: updated };
-          });
-        } else if (res && Array.isArray(res)) {
-          // fallback if service returned array directly
+        // service returns an array of created items
+        if (Array.isArray(res) && res.length > 0) {
           setDateTasks(prev => {
             const arr = prev[date] ? [...prev[date]] : [];
             let createdIndex = 0;
@@ -193,28 +211,79 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
     }
   };
 
-  const submitForApproval = async () => {
+  // Save all dates sequentially
+  const saveAll = async () => {
     const allDates = Object.keys(dateTasks);
     try {
       setLoading(true);
       for (const d of allDates) {
-        const entries = dateTasks[d] || [];
-        if (entries.length === 0) continue;
-
-        const newEntries = entries.filter(e => !e.timesheetId && (e.taskName || e.taskDescription));
-        const existing = entries.filter(e => !!e.timesheetId);
-
-        if (newEntries.length > 0) {
-          const toSend = newEntries.map(e => ({ workDate: e.workDate, hoursWorked: Number(e.hoursWorked), taskName: e.taskName, taskDescription: e.taskDescription }));
-          await employeeService.registerTimeSheet(toSend);
-        }
-
-        for (const ex of existing) {
-          await employeeService.updateTimeSheet(ex);
-        }
+        await saveDateEntries(d);
       }
+      alert('Saved');
+    } catch (err) {
+      console.error('saveAll failed', err);
+      alert('Save failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const validateBeforeSubmit = (): { ok: boolean; messages: string[] } => {
+    const msgs: string[] = [];
+    const holidayConflicts: string[] = [];
+    const missingHours: string[] = [];
+    const invalidHours: string[] = [];
+
+    const weekKeys = Array.from({ length: 7 }).map((_, i) => weekStart.add(i, 'day').format('YYYY-MM-DD'));
+    weekKeys.forEach(d => {
+      const entries = dateTasks[d] || [];
+      const isHoliday = !!holidayMap[d];
+      const totalHours = entries.reduce((s, e) => s + Number(e.hoursWorked || 0), 0);
+      const hasContent = entries.some(e => !!e.taskName || !!e.taskDescription || Number(e.hoursWorked));
+
+      if (isHoliday && hasContent) holidayConflicts.push(`${d} (${holidayMap[d].holidayName})`);
+      if (!isHoliday && totalHours === 0) missingHours.push(d);
+      entries.forEach((e, idx) => {
+        if (e.hoursWorked < 0 || e.hoursWorked > 24) invalidHours.push(`${d} - entry ${idx + 1}`);
+      });
+    });
+
+    if (holidayConflicts.length) msgs.push(`Holiday conflicts: ${holidayConflicts.join(', ')}`);
+    if (missingHours.length) msgs.push(`Missing hours on: ${missingHours.join(', ')}`);
+    if (invalidHours.length) msgs.push(`Invalid hours on: ${invalidHours.join(', ')}`);
+
+    return { ok: msgs.length === 0, messages: msgs };
+  };
+
+  const submitForApproval = async () => {
+    // validate
+    if (isLocked) return alert('Timesheet already submitted and locked.');
+    const validation = validateBeforeSubmit();
+    if (!validation.ok) {
+      alert('Validation failed:\n' + validation.messages.join('\n'));
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      // Ensure all entries are saved first
+      await saveAll();
+
+      // Collect all timesheetIds to submit
+      const ids = [] as string[];
+      Object.keys(dateTasks).forEach(d => {
+        const entries = dateTasks[d] || [];
+        entries.forEach(e => {
+          if (e.timesheetId) ids.push(e.timesheetId);
+        });
+      });
+
+      // Call approval API (backend endpoint: /employee/timesheet/approvaltomanager)
+      await employeeService.submitForApproval({ timesheetIds: ids });
 
       await fetchData();
+      setIsLocked(true);
       alert('Submitted for approval');
     } catch (err) {
       console.error('submit failed', err);
@@ -256,47 +325,51 @@ const TimeSheetRegister: React.FC<{ userId?: string }> = ({ userId: propUserId }
             <div className="h-2" />
             <div className="text-sm text-gray-600">Task Description</div>
             <div className="h-4" />
-            <button className="mt-2 px-2 py-1 bg-green-500 text-white rounded" onClick={submitForApproval}>Submit for Approval</button>
+            <div className="flex gap-2 mt-2">
+              <button className="px-2 py-1 bg-blue-500 text-white rounded" onClick={saveAll} disabled={isLocked}>Save</button>
+              <button className="px-2 py-1 bg-green-500 text-white rounded" onClick={submitForApproval} disabled={isLocked}>Submit for Approval</button>
+            </div>
           </div>
 
           {weekDates.map(d => {
-            const dateKey = d.format('YYYY-MM-DD');
-            const tasks = dateTasks[dateKey] || [{ workDate: dateKey, hoursWorked: 0, taskName: '', taskDescription: '' }];
-            return (
-              <div key={dateKey} className="border bg-white p-2">
-                <div className="flex items-center justify-between mb-2">
-                  <div>
-                    <div className="text-sm font-medium">{d.format('ddd')}</div>
-                    <div className="text-xs text-gray-500">{d.format('DD MMM')}</div>
-                  </div>
-                  <button title="Add task" onClick={() => addTask(dateKey)} className="text-green-600 font-bold">➕</button>
-                </div>
+             const dateKey = d.format('YYYY-MM-DD');
+             const holiday = holidayMap[dateKey];
+             const tasks = dateTasks[dateKey] || [{ workDate: dateKey, hoursWorked: 0, taskName: '', taskDescription: '' }];
+             return (
+               <div key={dateKey} className="border bg-white p-2">
+                 <div className="flex items-center justify-between mb-2">
+                   <div>
+                     <div className="text-sm font-medium">{d.format('ddd')}</div>
+                    <div className="text-xs text-gray-500">{d.format('DD MMM')}{holiday ? ` • ${holiday.holidayName}` : ''}</div>
+                   </div>
+                 </div>
 
-                <div className="space-y-3">
-                  {tasks.map((t, idx) => (
-                    <div key={`${dateKey}-${idx}`} className="p-2 border rounded">
-                      <div className="mb-1">
-                        <label className="text-xs text-gray-600">Hours</label>
-                        <input type="number" value={t.hoursWorked} onChange={(e) => handleChange(dateKey, idx, 'hoursWorked', Number(e.target.value))} className="w-full border p-1 rounded mt-1" />
-                      </div>
-                      <div className="mb-1">
-                        <label className="text-xs text-gray-600">Task</label>
-                        <input type="text" value={t.taskName} onChange={(e) => handleChange(dateKey, idx, 'taskName', e.target.value)} className="w-full border p-1 rounded mt-1" />
-                      </div>
-                      <div>
-                        <label className="text-xs text-gray-600">Description</label>
-                        <textarea value={t.taskDescription} onChange={(e) => handleChange(dateKey, idx, 'taskDescription', e.target.value)} className="w-full border p-1 rounded mt-1" rows={2} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                 <div className="space-y-3">
+                   {tasks.map((t, idx) => (
+                     <div key={`${dateKey}-${idx}`} className="p-2 border rounded">
+                       <div className="mb-1">
+                         <label className="text-xs text-gray-600">Hours</label>
+                        <input type="number" value={t.hoursWorked} onChange={(e) => handleChange(dateKey, idx, 'hoursWorked', Number(e.target.value))} className="w-full border p-1 rounded mt-1" disabled={!!holiday || isLocked} />
+                       </div>
+                       <div className="mb-1">
+                         <label className="text-xs text-gray-600">Task</label>
+                        <input type="text" value={t.taskName} onChange={(e) => handleChange(dateKey, idx, 'taskName', e.target.value)} className="w-full border p-1 rounded mt-1" disabled={!!holiday || isLocked} />
+                       </div>
+                       <div>
+                         <label className="text-xs text-gray-600">Description</label>
+                        <textarea value={t.taskDescription} onChange={(e) => handleChange(dateKey, idx, 'taskDescription', e.target.value)} className="w-full border p-1 rounded mt-1" rows={2} disabled={!!holiday || isLocked} />
+                       </div>
+                     </div>
+                   ))}
+                 </div>
 
-                <div className="mt-2">
-                  <button className="text-sm text-blue-600" onClick={() => addTask(dateKey)}>+ Add Task</button>
-                </div>
-              </div>
-            );
-          })}
+                 <div className="mt-2 flex items-center gap-3">
+                  <button className="text-sm text-blue-600" onClick={() => addTask(dateKey)} disabled={!!holiday || isLocked}>+ Add Task</button>
+                  <button className="text-sm text-red-600" onClick={() => deleteTask(dateKey)} disabled={isLocked}>Delete</button>
+                 </div>
+               </div>
+             );
+           })}
         </div>
       </div>
 
