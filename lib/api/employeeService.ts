@@ -1,6 +1,7 @@
 // lib/api/employeeService.ts
 import api from './axios';
 import { TimeSheetModel, TimeSheetResponse, TimeSheetResponseDto, WebResponseDTOListTimesheet, HolidayCalendarDto, WebResponseDTOListHoliday } from './types';
+import { TimeSheetModel, TimeSheetResponse, TimeSheetResponseDto, WebResponseDTOListTimesheet, HolidayCalendarDto, WebResponseDTOListHoliday } from './types';
 
 export const employeeService = {
   // Fetch list of timesheets for the current logged-in employee between startDate and endDate
@@ -42,8 +43,16 @@ export const employeeService = {
     // Normalize response: backend may return WebResponseDTO with `response` array or direct array
     const raw = res?.data as unknown;
     let arr: unknown[] = [];
+    const raw = res?.data as unknown;
+    let arr: unknown[] = [];
     if (raw) {
       if (Array.isArray(raw)) arr = raw;
+      else {
+        const obj = raw as Record<string, unknown>;
+        if (Array.isArray(obj.response)) arr = obj.response as unknown[];
+        else if (Array.isArray(obj.data)) arr = obj.data as unknown[];
+        else arr = [];
+      }
       else {
         const obj = raw as Record<string, unknown>;
         if (Array.isArray(obj.response)) arr = obj.response as unknown[];
@@ -53,6 +62,15 @@ export const employeeService = {
     }
 
     // Map to a consistent shape
+    const mapped = arr.map((it) => {
+      const obj = it as Record<string, unknown>;
+      const timesheetId = (obj['timesheetId'] ?? obj['id'] ?? '') as string;
+      const workDate = (obj['workDate'] ?? obj['workedDate'] ?? '') as string;
+      const hoursWorked = Number(obj['hoursWorked'] ?? obj['workedHours'] ?? 0);
+      const taskName = (obj['taskName'] ?? obj['task'] ?? '') as string;
+      const taskDescription = (obj['taskDescription'] ?? obj['description'] ?? '') as string;
+      return { timesheetId, workDate, hoursWorked, taskName, taskDescription };
+    });
     const mapped = arr.map((it) => {
       const obj = it as Record<string, unknown>;
       const timesheetId = (obj['timesheetId'] ?? obj['id'] ?? '') as string;
