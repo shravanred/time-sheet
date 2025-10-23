@@ -280,9 +280,7 @@ export type ClientDTO = {
   status: string;
   createdAt: string;
   updatedAt: string;
-
-  // Nested address object
-  addressModel: AddressModel;
+  addressModel: AddressModel; // Nested address object
 };
 
 // RefreshTokenRequestDTO
@@ -309,20 +307,6 @@ export interface LeaveRequestDTO {
   context: string;
 }
  
-
- 
-// export interface TimeSheet {
-//   timesheetId: string; // uuid
-//   workDate: string; // date
-//   hoursWorked: number;
-//   taskName: string;
-//   taskDescription: string;
-//   status: string;
-//   createdAt: string; // date-time
-//   updatedAt: string; // date-time
-// }
- 
-
  
 // Inner shape returned by the login endpoint under response.data
 export interface LoginResponseInner {
@@ -362,34 +346,6 @@ export interface RefreshInnerResponse {
 //-----------------------------------------------------
 // 🧩 TIMESHEET TYPES
 //-----------------------------------------------------
-
-// Used when creating or updating a timesheet
-// export interface TimeSheetModel {
-//   timesheetId?: string; // optional for update
-//   workDate: string; // date (ISO)
-//   hoursWorked: number;
-//   taskName: string;
-//   taskDescription: string;
-//   status: 'Pending' | 'Approved' | 'Rejected';
-//   employeeId?: string;
-// }
-
-// export interface TimeSheetModel {
-//   workDate: string;
-//   hoursWorked: number;
-//   taskName: string;
-//   taskDescription: string;
-//   status: string;
-// }
-
-// export interface TimeSheetModel {
-//   workDate: string; // date
-//   hoursWorked: number;
-//   taskName: string;
-//   taskDescription: string;
-//   status: string;
-// }
-
 
 export interface TimeSheetModel {
   timesheetId?: string; // optional, needed for updates
@@ -448,4 +404,32 @@ export interface WebResponseDTOListTimesheet {
   response: TimeSheetResponseDto[];     // backend list DTO
   totalRecords: number;                 // For pagination
   otherInfo: Record<string, unknown>;       // Any additional metadata
+}
+
+// --------------------------------------------------
+// Holiday calendar types
+// --------------------------------------------------
+export type HolidayType = 'PUBLIC' | 'REGIONAL' | 'COMPANY_SPECIFIC' | 'OTHER';
+export type RecurrenceRule = 'ANNUAL' | 'NONE' | 'ONCE';
+
+export interface HolidayCalendarDto {
+  holidayCalendarId: string;
+  holidayName: string;
+  calendarDescription?: string;
+  holidayDate: string; // ISO date string
+  locationRegion?: string;
+  holidayType?: HolidayType;
+  recurrenceRule?: RecurrenceRule;
+  calendarCountryCode?: string | null;
+  createdByAdminId?: string;
+  holidayActive?: boolean;
+}
+
+export interface WebResponseDTOListHoliday {
+  flag: boolean;
+  message: string;
+  status: number;
+  response: HolidayCalendarDto[];
+  totalRecords?: number;
+  otherInfo?: Record<string, unknown>;
 }

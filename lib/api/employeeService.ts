@@ -1,62 +1,6 @@
-// // lib/api/employeeService.ts
-// import api from './axios';
-// import { TimeSheetModel, WebResponseDTOTimeSheet, TimeSheet } from './types';
-
-// export const employeeService = {
-//   async registerTimeSheet(timeSheetModel: TimeSheetModel): Promise<TimeSheet> {
-//     const response = await api.post<WebResponseDTOTimeSheet>('/employee/timesheet/register', timeSheetModel);
-//     if (response.data.flag) {
-//       return response.data.response;
-//     }
-//     throw new Error(response.data.message || 'Failed to register timesheet');
-//   },
-
-//   // 👇 NEW FUNCTION: Fetch all timesheets for the logged-in employee
-//   async getEmployeeTimeSheets(): Promise<TimeSheet[]> {
-//     try {
-//       const response = await api.get<WebResponseDTOTimeSheet>('/employee/timesheet/all');
-//       if (response.data.flag) {
-//         return response.data.response as unknown as TimeSheet[];
-//       }
-//       throw new Error(response.data.message || 'Failed to fetch timesheets');
-//     } catch (error: any) {
-//       throw new Error(error.response?.data?.message || 'Failed to load timesheets');
-//     }
-//   },
-// };
-
-
-// // lib/api/employeeService.ts
-// import api from './axios';
-// import { WebResponseDTOTimeSheet, WebResponseDTOListTimesheet, TimeSheetModel } from "./types";
-
-
-// export const employeeService = {
-//   /** 🔹 Register or update a timesheet entry */
-//   async registerTimeSheet(data: TimeSheetModel): Promise<WebResponseDTOTimeSheet> {
-//     const response = await api.post<WebResponseDTOTimeSheet>(
-//       '/web/api/v1/employee/timesheet/register',
-//       data
-//     );
-//     return response.data;
-//   },
-
-//   /** 🔹 Fetch all timesheets for a given employee */
-//   async viewTimeSheet(employeeId?: string): Promise<WebResponseDTOListTimesheet> {
-//     const response = await api.get<WebResponseDTOListTimesheet>(
-//       '/web/api/v1/employee/view/timesheet',
-//       {
-//         params: { employeeId },
-//       }
-//     );
-//     return response.data;
-//   },
-// };
-
-
-
+// lib/api/employeeService.ts
 import api from './axios';
-import { TimeSheetModel, TimeSheetResponse, TimeSheetResponseDto, WebResponseDTOListTimesheet } from './types';
+import { TimeSheetModel, TimeSheetResponse, TimeSheetResponseDto, WebResponseDTOListTimesheet, HolidayCalendarDto, WebResponseDTOListHoliday } from './types';
 
 export const employeeService = {
   // Fetch list of timesheets for the current logged-in employee between startDate and endDate
@@ -96,23 +40,28 @@ export const employeeService = {
     const res = await api.post('/employee/timesheet/register', payload);
 
     // Normalize response: backend may return WebResponseDTO with `response` array or direct array
-    const raw = res?.data;
-    let arr: any[] = [];
+    const raw = res?.data as unknown;
+    let arr: unknown[] = [];
     if (raw) {
       if (Array.isArray(raw)) arr = raw;
-      else if (Array.isArray(raw.response)) arr = raw.response;
-      else if (Array.isArray(raw.data)) arr = raw.data;
-      else arr = [];
+      else {
+        const obj = raw as Record<string, unknown>;
+        if (Array.isArray(obj.response)) arr = obj.response as unknown[];
+        else if (Array.isArray(obj.data)) arr = obj.data as unknown[];
+        else arr = [];
+      }
     }
 
     // Map to a consistent shape
-    const mapped = arr.map((it) => ({
-      timesheetId: it.timesheetId ?? it.id ?? '',
-      workDate: it.workDate ?? it.workedDate ?? '',
-      hoursWorked: Number(it.hoursWorked ?? it.workedHours ?? 0),
-      taskName: it.taskName ?? it.task ?? '',
-      taskDescription: it.taskDescription ?? it.description ?? '',
-    }));
+    const mapped = arr.map((it) => {
+      const obj = it as Record<string, unknown>;
+      const timesheetId = (obj['timesheetId'] ?? obj['id'] ?? '') as string;
+      const workDate = (obj['workDate'] ?? obj['workedDate'] ?? '') as string;
+      const hoursWorked = Number(obj['hoursWorked'] ?? obj['workedHours'] ?? 0);
+      const taskName = (obj['taskName'] ?? obj['task'] ?? '') as string;
+      const taskDescription = (obj['taskDescription'] ?? obj['description'] ?? '') as string;
+      return { timesheetId, workDate, hoursWorked, taskName, taskDescription };
+    });
 
     return mapped;
   },
@@ -133,5 +82,40 @@ export const employeeService = {
     });
 
     return res.data;
+  },
+
+  // Submit timesheets for manager approval
+  submitForApproval: async (payload: { timesheetIds: string[] }) => {
+    // Backend expects GET /employee/timesheet/approvaltomanager?timesheetIds=<uuid>&timesheetIds=<uuid>
+    const res = await api.get('/employee/timesheet/approvaltomanager', {
+      params: { timesheetIds: payload.timesheetIds },
+    });
+    return res.data;
+  },
+
+  // Delete a timesheet entry by id
+  deleteTimeSheet: async (timesheetId: string) => {
+    if (!timesheetId) return null;
+    // backend expects DELETE /employee/timesheet/delete?timesheetId=...
+    const res = await api.delete('/employee/timesheet/delete', { params: { timesheetId } });
+    return res.data;
+  },
+
+  // Fetch holiday calendar
+  viewHolidayCalendar: async (): Promise<HolidayCalendarDto[]> => {
+    const res = await api.get<WebResponseDTOListHoliday>('/holidays/view/calendar');
+    const list = res.data?.response || [];
+    return list.map(h => ({
+      holidayCalendarId: h.holidayCalendarId,
+      holidayName: h.holidayName,
+      calendarDescription: h.calendarDescription,
+      holidayDate: h.holidayDate,
+      locationRegion: h.locationRegion,
+      holidayType: h.holidayType,
+      recurrenceRule: h.recurrenceRule,
+      calendarCountryCode: h.calendarCountryCode,
+      createdByAdminId: h.createdByAdminId,
+      holidayActive: h.holidayActive,
+    }));
   },
 };
